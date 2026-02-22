@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>予約システム</title>
+    <style>
+        body { background: #f0f2f5; color: #333; font-family: sans-serif; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        
+        /* 共通パネル：白くて角丸 */
+        .panel { background: #fff; padding: 25px; border-radius: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); width: 100%; max-width: 350px; text-align: center; display: none; }
+        .show { display: block; animation: fadeIn 0.3s; }
+
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        h1 { font-size: 20px; margin-bottom: 20px; color: #1a1a1a; }
+        
+        /* 時間リスト */
+        .time-list { display: flex; flex-direction: column; gap: 10px; }
+        .slot { display: flex; justify-content: space-between; align-items: center; padding: 15px; background: #fafafa; border-radius: 12px; border: 1px solid #eee; }
+        .time-text { font-size: 18px; font-weight: bold; }
+        
+        /* 〇×ボタン */
+        .btn { padding: 8px 20px; border-radius: 10px; border: none; font-weight: bold; cursor: pointer; font-size: 16px; }
+        .btn-ok { background: #eafff1; color: #2ecc71; border: 1px solid #2ecc71; }
+        .btn-ng { background: #fff0f0; color: #e74c3c; border: 1px solid #e74c3c; cursor: not-allowed; }
+
+        /* 入力エリア */
+        input { width: 80%; padding: 12px; margin: 15px 0; border: 1px solid #ddd; border-radius: 10px; font-size: 16px; text-align: center; }
+        .submit-btn { background: #3498db; color: white; width: 100%; padding: 12px; border: none; border-radius: 10px; font-weight: bold; }
+
+        /* 管理者ボタン */
+        .admin-trigger { position: fixed; top: 10px; right: 10px; font-size: 10px; color: #ccc; background: none; border: none; }
+
+        .admin-tools { margin-top: 5px; font-size: 11px; background: #3498db; color: white; border-radius: 5px; padding: 4px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div id="view-list" class="panel show">
+        <h1>本日の予約状況</h1>
+        <div class="time-list" id="list-container"></div>
+        <button class="admin-trigger" onclick="openAdmin()">ADMIN</button>
+    </div>
+
+    <div id="view-form" class="panel">
+        <h1 id="form-title">予約確認</h1>
+        <p id="selected-time"></p>
+        <input type="text" id="user-name" placeholder="お名前を入力">
+        <button class="submit-btn" onclick="completeReservation()">予約を確定する</button>
+        <p style="font-size: 12px; color: #888; margin-top: 10px;" onclick="showView('view-list')">キャンセル</button>
+    </div>
+
+    <div id="view-admin-login" class="panel">
+        <h1>管理者認証</h1>
+        <input type="password" id="admin-code" placeholder="コード">
+        <button class="submit-btn" onclick="checkAdmin()">ログイン</button>
+        <p onclick="showView('view-list')">戻る</p>
+    </div>
+
+    <script>
+        const WEBHOOK_URL = "https://discordapp.com/api/webhooks/1475088846914981992/zvu8aJaOAQjc8VXKv8_vYvZu916RlSzaF4bWHk-RJYUULr4AoaTjBhEaq7_xTw-1tmAk";
+        const times = ["19:30", "20:00", "20:30", "21:00", "21:30", "22:00"];
+        let schedule = JSON.parse(localStorage.getItem('mySchedule')) || {};
+        times.forEach(t => { if(!schedule[t]) schedule[t] = '〇'; });
+
+        let currentTargetTime = "";
+        let isAdmin = false;
+
+        // 画面切り替え
+        function showView(id) {
+            document.querySelectorAll('.panel').forEach(p => p.classList.remove('show'));
+            document.getElementById(id).classList.add('show');
+        }
+
+        // リスト表示
+        function render() {
+            const container = document.getElementById('list-container');
+            container.innerHTML = '';
+            times.forEach(t => {
+                const s = schedule[t];
+                const div = document.createElement('div');
+                div.className = 'slot';
+                div.innerHTML = `
+                    <span class="time-text">${t}</span>
+                    <div style="display:flex; align-items:center;">
+                        <button class="btn ${s==='〇'?'btn-ok':'btn-ng'}" onclick="handleSelect('${t}')" ${s==='×'&&!isAdmin?'disabled':''}>${s}</button>
+                        ${isAdmin ? `<div class="admin-tools" onclick="toggleStatus('${t}')">切替</div>` : ''}
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+            localStorage.setItem('mySchedule', JSON.stringify(schedule));
+        }
+
+        // ボタンクリック時
+        function handleSelect(t) {
+            if(isAdmin) return;
+            currentTargetTime = t;
+            document.getElementById('selected-time').innerText = t + " の枠を予約します";
+            showView('view-form');
+        }
+
+        // 予約確定処理
+        async function completeReservation() {
+            const name = document.getElementById('user-name').value;
+            if(!name) return alert("名前を入れてくれ");
+
+            // Webhook送信
+            const payload = { content: `✅ **予約確定**\n⏰ 時間: ${currentTargetTime}\n👤 名前: ${name}`, username: "予約システム" };
+            const res = await fetch(WEBHOOK_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+
+            if(res.ok) {
+                // 自動で×にする
+                schedule[currentTargetTime] = '×';
+                render();
+                alert("予約が完了しました！通知を送りました。");
+                document.getElementById('user-name').value = "";
+                showView('view-list');
+            }
+        }
+
+        // 管理者関連
+        function openAdmin() { showView('view-admin-login'); }
+        function checkAdmin() {
+            if(document.getElementById('admin-code').value === "0309") {
+                isAdmin = true;
+                showView('view-list');
+                render();
+                alert("管理者モードON");
+            } else { alert("コードが違います"); }
+        }
+        function toggleStatus(t) {
+            schedule[t] = schedule[t] === '〇' ? '×' : '〇';
+            render();
+        }
+
+        render();
+    </script>
+</body>
+</html>
